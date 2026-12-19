@@ -210,6 +210,7 @@ public class MainDisplay {
                 new Menu.BooleanToggleMenuItem("Arrange Auto", transport.isArrangerAutomationWriteEnabled()));
         bitwigMenu.addMenuItem(
                 new Menu.BooleanToggleMenuItem("Launch Auto", transport.isClipLauncherAutomationWriteEnabled()));
+        bitwigMenu.addMenuItem(new Menu.BooleanToggleMenuItem("Split Grid", preferences.getSplitGridEnabledSetting()));
         bitwigMenu.addMenuItem(new Menu.BooleanToggleMenuItem("SHIFT as ALT", preferences.getAltModeWithShift()));
         //bitwigMenu.addMenuItem(new Menu.BooleanMenuItem("Groove Enabled", ));
         bitwigMenu.addMenuItem(new Menu.EnumMenuItem("Grid Layout", preferences.getGridLayoutSettings(),

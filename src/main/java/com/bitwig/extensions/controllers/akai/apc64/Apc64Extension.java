@@ -14,6 +14,7 @@ import com.bitwig.extension.controller.api.Transport;
 import com.bitwig.extensions.controllers.akai.apc.common.MidiProcessor;
 import com.bitwig.extensions.controllers.akai.apc.common.led.VarSingleLedState;
 import com.bitwig.extensions.controllers.akai.apc64.control.SingleLedButton;
+import com.bitwig.extensions.controllers.akai.apc64.layer.MainDisplay;
 import com.bitwig.extensions.controllers.akai.apc64.layer.OverviewLayer;
 import com.bitwig.extensions.controllers.akai.apc64.layer.PadLayer;
 import com.bitwig.extensions.controllers.akai.apc64.layer.SessionLayer;
@@ -41,6 +42,7 @@ public class Apc64Extension extends ControllerExtension {
     private TrackAndSceneLayer sceneAndTrackLayer;
     private PadLayer padLayer;
     private ModifierStates modifierSection;
+    private MainDisplay mainDisplay;
 
     public static void println(final String format, final Object... args) {
         if (debugHost != null) {
@@ -73,6 +75,7 @@ public class Apc64Extension extends ControllerExtension {
         midiProcessor.setHwElements(diContext.getService(HardwareElements.class));
         focusClip = diContext.getService(FocusClip.class);
         preferences = diContext.getService(ApcPreferences.class);
+        mainDisplay = diContext.getService(MainDisplay.class);
         padLayer = diContext.getService(PadLayer.class);
         sessionLayer.activate();
         sceneAndTrackLayer.activate();
@@ -104,6 +107,9 @@ public class Apc64Extension extends ControllerExtension {
         clearButton.bindIsPressed(mainLayer, pressed -> modifierSection.setClear(pressed));
         clearButton.bindLightPressed(mainLayer,
                 pressed -> pressed ? VarSingleLedState.FULL : VarSingleLedState.LIGHT_10);
+        clearButton.bindPressed(shiftLayer, this::toggleSplitGrid);
+        clearButton.bindLight(shiftLayer,
+                () -> preferences.isSplitGridEnabled() ? VarSingleLedState.FULL : VarSingleLedState.LIGHT_10);
 
         final SingleLedButton duplicateButton = hwElements.getButton(Apc64CcAssignments.DUPLICATE);
         duplicateButton.bindIsPressed(mainLayer, this::handleDuplicatePressed);
@@ -130,6 +136,15 @@ public class Apc64Extension extends ControllerExtension {
         });
     }
 
+
+    private void toggleSplitGrid() {
+        final boolean enabled = preferences.toggleSplitGrid();
+        final String status = enabled
+                ? "ON (" + preferences.getSplitRowCount() + " rows)"
+                : "OFF (8x8 Clips)";
+        mainDisplay.enterMode(MainDisplay.ScreenMode.INFO, "Split Grid", status);
+        getHost().showPopupNotification("APC64 Split Grid: " + status);
+    }
 
     private void handleDuplicatePressed(final boolean pressed) {
         modifierSection.setDuplicate(pressed);

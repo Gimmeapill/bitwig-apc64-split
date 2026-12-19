@@ -6,6 +6,8 @@ import com.bitwig.extension.controller.api.DocumentState;
 import com.bitwig.extension.controller.api.Preferences;
 import com.bitwig.extension.controller.api.SettableBooleanValue;
 import com.bitwig.extension.controller.api.SettableEnumValue;
+import com.bitwig.extension.controller.api.SettableStringValue;
+import com.bitwig.extension.controller.api.Setting;
 import com.bitwig.extensions.controllers.akai.apc.common.OrientationFollowType;
 import com.bitwig.extensions.controllers.akai.apc.common.PanelLayout;
 import com.bitwig.extensions.controllers.akai.apc.common.led.ColorLookup;
@@ -106,12 +108,16 @@ public class ApcPreferences {
         RowBehavior.PRESSURE.getLabel()
     };
     private static final String[] LED_MODE_OPTIONS = {"Normal (Lit = On)", "Inverted (Lit = Off)"};
-    private static final String[] COLOR_OPTIONS = {"Pink", "Violet", "Amber", "Cyan", "Green", "Blue", "Red", "White"};
+    private static final String[] COLOR_OPTIONS = {
+        "Pink", "Violet", "Amber", "Orange", "Yellow", "Green", "Cyan", "Blue", "Red", "White"
+    };
 
     private final ValueObject<OrientationFollowType> orientationFollow;
     private final ValueObject<PanelLayout> panelLayout = new ValueObject<>(PanelLayout.VERTICAL);
     private final SettableBooleanValue altModeWithShift;
     private final SettableBooleanValue tapPlayingToStop;
+    private final SettableBooleanValue splitGridEnabledSetting;
+    private final SettableStringValue gridMapSetting;
     private final SettableEnumValue splitRowCountSetting;
     private final SettableEnumValue controlScopeSetting;
     private final SettableEnumValue defaultTouchstripMode;
@@ -120,13 +126,18 @@ public class ApcPreferences {
     private final SettableEnumValue recordButtonAssignment;
     private final SettableEnumValue gridLayoutSettings;
 
+    private final SettableEnumValue[] rowBehaviorSettings = new SettableEnumValue[8];
+    private final SettableEnumValue[] rowLedSettings = new SettableEnumValue[8];
+    private final SettableEnumValue[] rowColorSettings = new SettableEnumValue[8];
+
     private final RowBehavior[] rowBehaviors = new RowBehavior[8];
     private final boolean[] rowInverted = new boolean[8];
     private final int[] rowColors = new int[8];
 
+    private boolean splitGridEnabled = false;
     private int splitRowCount = 4;
     private ControlScope controlScope = ControlScope.GLOBAL;
-    private TouchstripSplitMode touchstripSplitMode = TouchstripSplitMode.TRACK_GLOBAL;
+    private TouchstripSplitMode touchstripSplitMode = TouchstripSplitMode.OFF;
     private int globalStripPageIndex = 4; // 0-based -> Page 5 (avoids collision with Pad Pages 1-4)
     private PanelLayout bitwigPanelLayout;
     private FocusMode recordFocusMode = FocusMode.LAUNCHER;
@@ -149,25 +160,30 @@ public class ApcPreferences {
         tapPlayingToStop = preferences.getBooleanSetting("Tap playing clip to stop", "Clip Launcher", true);
         tapPlayingToStop.markInterested();
 
-        splitRowCountSetting = preferences.getEnumSetting("Bottom control rows", "Split Grid", ROW_COUNT_OPTIONS, "4");
-        splitRowCountSetting.addValueObserver(val -> splitRowCount = parseRowCount(val));
-
-        controlScopeSetting = preferences.getEnumSetting("Control scope", "Split Grid", SCOPE_OPTIONS,
-            ControlScope.GLOBAL.getLabel());
-        controlScopeSetting.addValueObserver(val -> controlScope = ControlScope.fromLabel(val));
-
         defaultTouchstripMode = preferences.getEnumSetting("Startup mode", "Touchstrips", TOUCHSTRIP_MODE_OPTIONS, "Device");
         defaultTouchstripMode.markInterested();
 
-        touchstripSplitSetting = preferences.getEnumSetting("4L / 4R split (in Device mode)", "Touchstrips",
-            TOUCHSTRIP_SPLIT_OPTIONS, TouchstripSplitMode.TRACK_GLOBAL.getLabel());
-        touchstripSplitSetting.addValueObserver(val -> touchstripSplitMode = TouchstripSplitMode.fromLabel(val));
+        orientationFollow.addValueObserver(newValue -> determinePanelLayout(orientationFollow.get()));
 
-        globalStripPageSetting = preferences.getEnumSetting("Right 4 Global Project page", "Touchstrips",
+        // Per-project settings (stored inside each .bwproject, shown in Bitwig's Studio I/O panel)
+        final DocumentState documentState = host.getDocumentState();
+
+        splitGridEnabledSetting = documentState.getBooleanSetting("Enable Split Grid", "Split Grid", false);
+        gridMapSetting = documentState.getStringSetting("Grid Map", "Split Grid", 48, "8 Clip rows (Stock 8x8)");
+        if (gridMapSetting instanceof Setting s) {
+            s.disable();
+        }
+
+        splitRowCountSetting = documentState.getEnumSetting("Bottom control rows", "Split Grid", ROW_COUNT_OPTIONS, "4");
+        controlScopeSetting = documentState.getEnumSetting("Control scope", "Split Grid", SCOPE_OPTIONS,
+            ControlScope.GLOBAL.getLabel());
+
+        touchstripSplitSetting = documentState.getEnumSetting("4L / 4R split (in Device mode)", "Touchstrips",
+            TOUCHSTRIP_SPLIT_OPTIONS, TouchstripSplitMode.OFF.getLabel());
+        globalStripPageSetting = documentState.getEnumSetting("Right 4 Global Project page", "Touchstrips",
             GLOBAL_STRIP_PAGE_OPTIONS, "Page 5");
-        globalStripPageSetting.addValueObserver(val -> globalStripPageIndex = parsePageIndex(val));
 
-        // Per-row settings for all 8 grid rows (Split Row 1 = top .. Split Row 8 = bottom)
+        // Per-row settings for all 8 grid rows (Row 1 = top .. Row 8 = bottom)
         final String[] defBehaviors = {
             RowBehavior.SWITCH.getLabel(), RowBehavior.SWITCH.getLabel(),
             RowBehavior.SWITCH.getLabel(), RowBehavior.SWITCH.getLabel(),
@@ -184,28 +200,118 @@ public class ApcPreferences {
 
         for (int r = 0; r < 8; r++) {
             final int rowIdx = r;
-            final String category = "Split Row " + (r + 1);
+            final int rowNum = r + 1;
+            final String category = "Split Row " + rowNum;
             rowBehaviors[r] = RowBehavior.fromLabel(defBehaviors[r]);
             rowInverted[r] = defLedModes[r].startsWith("Inverted");
             rowColors[r] = resolveColor(defColors[r]);
 
-            final SettableEnumValue beh = preferences.getEnumSetting("Behavior", category, BEHAVIOR_OPTIONS, defBehaviors[r]);
+            final SettableEnumValue beh = documentState.getEnumSetting("Row " + rowNum + " — Behavior", category,
+                BEHAVIOR_OPTIONS, defBehaviors[r]);
             beh.addValueObserver(v -> rowBehaviors[rowIdx] = RowBehavior.fromLabel(v));
+            rowBehaviorSettings[r] = beh;
 
-            final SettableEnumValue led = preferences.getEnumSetting("LED mode", category, LED_MODE_OPTIONS, defLedModes[r]);
+            final SettableEnumValue led = documentState.getEnumSetting("Row " + rowNum + " — LED", category,
+                LED_MODE_OPTIONS, defLedModes[r]);
             led.addValueObserver(v -> rowInverted[rowIdx] = v != null && v.startsWith("Inverted"));
+            rowLedSettings[r] = led;
 
-            final SettableEnumValue col = preferences.getEnumSetting("Color", category, COLOR_OPTIONS, defColors[r]);
+            final SettableEnumValue col = documentState.getEnumSetting("Row " + rowNum + " — Color", category,
+                COLOR_OPTIONS, defColors[r]);
             col.addValueObserver(v -> rowColors[rowIdx] = resolveColor(v));
+            rowColorSettings[r] = col;
         }
 
-        orientationFollow.addValueObserver(newValue -> determinePanelLayout(orientationFollow.get()));
-
-        final DocumentState documentState = host.getDocumentState();
         recordButtonAssignment = documentState.getEnumSetting("Record Button assignment",
             "Transport", new String[] {FocusMode.LAUNCHER.getDescriptor(), FocusMode.ARRANGER.getDescriptor()},
             recordFocusMode.getDescriptor());
         recordButtonAssignment.addValueObserver(value -> recordFocusMode = FocusMode.toMode(value));
+
+        // Wire dynamic visibility & live Grid Map summary after all settings exist
+        splitGridEnabledSetting.addValueObserver(val -> {
+            splitGridEnabled = val;
+            updateDocumentUi();
+        });
+        splitRowCountSetting.addValueObserver(val -> {
+            splitRowCount = parseRowCount(val);
+            updateDocumentUi();
+        });
+        controlScopeSetting.addValueObserver(val -> controlScope = ControlScope.fromLabel(val));
+        touchstripSplitSetting.addValueObserver(val -> {
+            touchstripSplitMode = TouchstripSplitMode.fromLabel(val);
+            updateDocumentUi();
+        });
+        globalStripPageSetting.addValueObserver(val -> globalStripPageIndex = parsePageIndex(val));
+
+        updateDocumentUi();
+    }
+
+    private void updateDocumentUi() {
+        final int activeRows = splitGridEnabled ? splitRowCount : 0;
+        final int firstControlRow = 8 - activeRows;
+
+        setVisible(splitRowCountSetting, splitGridEnabled);
+        setVisible(controlScopeSetting, splitGridEnabled);
+        setVisible(globalStripPageSetting, touchstripSplitMode != TouchstripSplitMode.OFF);
+
+        for (int r = 0; r < 8; r++) {
+            final boolean showRow = activeRows > 0 && r >= firstControlRow;
+            setVisible(rowBehaviorSettings[r], showRow);
+            setVisible(rowLedSettings[r], showRow);
+            setVisible(rowColorSettings[r], showRow);
+        }
+
+        gridMapSetting.set(buildGridMapSummary(activeRows));
+    }
+
+    private static String buildGridMapSummary(final int activeRows) {
+        if (activeRows <= 0) {
+            return "8 Clip rows (Stock 8x8)";
+        }
+        final int clipRows = 8 - activeRows;
+        final int firstRow = clipRows + 1;
+        if (activeRows <= 4) {
+            final StringBuilder sb = new StringBuilder();
+            sb.append(clipRows).append(clipRows == 1 ? " Clip | " : " Clips | ");
+            for (int i = 0; i < activeRows; i++) {
+                if (i > 0) {
+                    sb.append(' ');
+                }
+                sb.append('R').append(firstRow + i).append(":P").append(i + 1);
+            }
+            return sb.toString();
+        }
+        return clipRows + (clipRows == 1 ? " Clip | " : " Clips | ")
+            + "R" + firstRow + ":P1 .. R8:P" + activeRows;
+    }
+
+    private static void setVisible(final Object setting, final boolean visible) {
+        if (setting instanceof Setting s) {
+            if (visible) {
+                s.show();
+            } else {
+                s.hide();
+            }
+        }
+    }
+
+    private static int resolveColor(final String name) {
+        if (name == null) {
+            return 21;
+        }
+        return switch (name) {
+            case "Pink" -> Math.max(1, ColorLookup.toColor(0.945f, 0.357f, 0.710f));
+            case "Violet" -> Math.max(1, ColorLookup.toColor(0.608f, 0.365f, 0.898f));
+            case "Amber" -> 9;
+            case "Orange" -> Math.max(1, ColorLookup.toColor(1.0f, 0.35f, 0.0f));
+            case "Yellow" -> 13;
+            case "Green" -> 21;
+            case "Cyan" -> 37;
+            case "Blue" -> 45;
+            case "Red" -> 5;
+            case "White" -> 3;
+            default -> 21;
+        };
     }
 
     private static int parseRowCount(final String val) {
@@ -228,23 +334,6 @@ public class ApcPreferences {
             }
         }
         return 4;
-    }
-
-    private static int resolveColor(final String name) {
-        if (name == null) {
-            return 21;
-        }
-        return switch (name) {
-            case "Pink" -> Math.max(1, ColorLookup.toColor(0.945f, 0.357f, 0.710f));
-            case "Violet" -> Math.max(1, ColorLookup.toColor(0.608f, 0.365f, 0.898f));
-            case "Amber" -> 9;
-            case "Cyan" -> 37;
-            case "Green" -> 21;
-            case "Blue" -> 45;
-            case "Red" -> 5;
-            case "White" -> 3;
-            default -> 21;
-        };
     }
 
     private void handlePanelLayoutChanged(final String layout) {
@@ -274,12 +363,32 @@ public class ApcPreferences {
         return tapPlayingToStop.get();
     }
 
+    public SettableBooleanValue getSplitGridEnabledSetting() {
+        return splitGridEnabledSetting;
+    }
+
+    public boolean isSplitGridEnabled() {
+        return splitGridEnabled;
+    }
+
+    public boolean toggleSplitGrid() {
+        final boolean next = !splitGridEnabled;
+        splitGridEnabled = next;
+        splitGridEnabledSetting.set(next);
+        updateDocumentUi();
+        return next;
+    }
+
     public SettableEnumValue getSplitRowCountSetting() {
         return splitRowCountSetting;
     }
 
     public int getSplitRowCount() {
         return splitRowCount;
+    }
+
+    public int getEffectiveSplitRowCount() {
+        return splitGridEnabled ? splitRowCount : 0;
     }
 
     public ControlScope getControlScope() {

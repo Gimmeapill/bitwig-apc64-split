@@ -62,6 +62,7 @@ public class SessionLayer extends AbstractSessionLayer {
 
         panelLayout = this.preferences.getPanelLayout().get();
         this.preferences.getPanelLayout().addValueObserver(this::handlePanelLayoutChange);
+        this.preferences.getSplitGridEnabledSetting().addValueObserver(val -> updateSubLayers());
         this.preferences.getSplitRowCountSetting().addValueObserver(val -> updateSubLayers());
     }
 
@@ -77,7 +78,7 @@ public class SessionLayer extends AbstractSessionLayer {
             splitLayer.setIsActive(false);
             return;
         }
-        if (preferences.getSplitRowCount() > 0) {
+        if (preferences.getEffectiveSplitRowCount() > 0) {
             horizontalLayer.setIsActive(false);
             verticalLayer.setIsActive(false);
             splitLayer.setIsActive(true);
@@ -132,13 +133,13 @@ public class SessionLayer extends AbstractSessionLayer {
     }
 
     private boolean isControlRow(final int sceneIndex) {
-        final int splitRows = preferences.getSplitRowCount();
+        final int splitRows = preferences.getEffectiveSplitRowCount();
         return splitRows > 0 && sceneIndex >= (8 - splitRows);
     }
 
     // Active control rows map sequentially from top active control row -> Page 1, next -> Page 2, etc.
     private int controlPageIndex(final int sceneIndex) {
-        final int firstControlRow = 8 - preferences.getSplitRowCount();
+        final int firstControlRow = 8 - preferences.getEffectiveSplitRowCount();
         return Math.max(0, Math.min(7, sceneIndex - firstControlRow));
     }
 
