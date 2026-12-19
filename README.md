@@ -4,6 +4,8 @@ A customizable **Bitwig Studio Controller Extension** for the **Akai APC64**, fo
 
 It installs alongside Bitwig's stock Akai APC64 extension under its own UUID (`Akai → APC64 Split`), leaving the stock mapping completely untouched.
 
+> **Platform Note:** Currently tested only on **Linux** (Bitwig Studio 6.x). Because this is a pure Java Bitwig extension with no native dependencies, it should also work on macOS and Windows, though those platforms have not been tested yet.
+
 ---
 
 ## Differentiating Features (vs. Stock Bitwig APC64)
